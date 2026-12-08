@@ -1372,6 +1372,7 @@ private fun BottomControlsContent(
     var isBursting by remember { mutableStateOf(false) }
     var burstCount by remember { mutableStateOf(0) }
     val coroutineScope = rememberCoroutineScope()
+    val latestUiState by androidx.compose.runtime.rememberUpdatedState(uiState)
 
     Column(
         modifier = Modifier
@@ -1485,39 +1486,46 @@ private fun BottomControlsContent(
             Box(
                 modifier = Modifier
                     .size(86.dp)
-                    .pointerInput(uiState.isLongExposing, uiState.timerMode) {
+                    // Keyed on Unit: restarting the gesture detector mid-press (e.g. when a long exposure starts)
+                    // used to cancel the press before release cleanup ran, leaving the burst loop running forever.
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                if (uiState.isLongExposing) return@detectTapGestures
+                                val stateAtPress = latestUiState
+                                if (stateAtPress.isLongExposing) return@detectTapGestures
                                 val touchNanos = android.os.SystemClock.elapsedRealtimeNanos()
-                                val isTimerActive = uiState.timerMode != TimerMode.OFF
+                                val isTimerActive = stateAtPress.timerMode != TimerMode.OFF
                                 var isHolding = true
                                 var burstJob: Job? = null
 
-                                onCapture(touchNanos)
+                                try {
+                                    onCapture(touchNanos)
 
-                                if (!isTimerActive) {
-                                    burstJob = coroutineScope.launch {
-                                        delay(500)
-                                        if (isHolding) {
-                                            isBursting = true
-                                            burstCount = 0
-                                            while (isHolding) {
-                                                burstCount++
-                                                onBurstCapture()
-                                                val exposureMs = (uiState.shutterSpeedNanos / 1_000_000L).coerceIn(100L, 500L)
-                                                delay(exposureMs)
+                                    if (!isTimerActive) {
+                                        burstJob = coroutineScope.launch {
+                                            delay(500)
+                                            // No burst for long exposures (>= 350ms): one shot per press
+                                            val firstExposure = latestUiState.shutterBlinkExposureNanos
+                                            if (isHolding && !latestUiState.isLongExposing && firstExposure < 350_000_000L) {
+                                                isBursting = true
+                                                burstCount = 0
+                                                while (isHolding && !latestUiState.isLongExposing) {
+                                                    burstCount++
+                                                    onBurstCapture()
+                                                    val exposureMs = (latestUiState.shutterBlinkExposureNanos / 1_000_000L).coerceIn(100L, 500L)
+                                                    delay(exposureMs)
+                                                }
                                             }
                                         }
                                     }
+
+                                    tryAwaitRelease()
+                                } finally {
+                                    isHolding = false
+                                    burstJob?.cancel()
+                                    isBursting = false
+                                    burstCount = 0
                                 }
-
-                                tryAwaitRelease()
-                                isHolding = false
-                                burstJob?.cancel()
-
-                                isBursting = false
-                                burstCount = 0
                             }
                         )
                     },

@@ -1594,6 +1594,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun takeBurstShot() {
+        // Never queue burst frames on top of a long exposure
+        if (_uiState.value.isLongExposing) return
+        if (cameraController.expectedCaptureExposureNanos() >= 350_000_000L) return
         _uiState.update { it.copy(isCapturing = true, shutterBlinkTrigger = System.currentTimeMillis(), shutterBlinkExposureNanos = cameraController.expectedCaptureExposureNanos()) }
         cameraController.takeBurstPicture(
             captureRaw = _uiState.value.captureRaw,
