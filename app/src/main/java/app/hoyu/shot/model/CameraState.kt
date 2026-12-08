@@ -170,6 +170,8 @@ data class CameraUiState(
 
     // Shutter curtain animation trigger & simulated telephoto base zoom
     val shutterBlinkTrigger: Long = 0L,
+    // Real exposure of the shot that triggered the curtain (drives the release/fade duration)
+    val shutterBlinkExposureNanos: Long = 0L,
     val simulatedTeleBaseZoom: Float = 1.0f,
 
     // UI Active parameter dial

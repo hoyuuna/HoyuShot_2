@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -975,6 +976,10 @@ private fun ViewfinderPreviewContent(
             if (uiState.cameraSoundMode == "VIBRATE") {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             }
+            // Curtain always closes fast; it re-opens over the real exposure time
+            // (1/1000s -> instant blink, 1s -> slow fade back like stock camera apps).
+            val exposureMs = uiState.shutterBlinkExposureNanos / 1_000_000L
+            val releaseMs = exposureMs.coerceIn(35L, 30_000L).toInt()
             shutterCurtainAlpha.snapTo(0f)
             shutterCurtainAlpha.animateTo(
                 targetValue = 0.92f,
@@ -982,7 +987,10 @@ private fun ViewfinderPreviewContent(
             )
             shutterCurtainAlpha.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 35, easing = FastOutSlowInEasing)
+                animationSpec = tween(
+                    durationMillis = releaseMs,
+                    easing = if (releaseMs > 120) LinearOutSlowInEasing else FastOutSlowInEasing
+                )
             )
         }
     }

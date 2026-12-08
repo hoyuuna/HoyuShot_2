@@ -1576,7 +1576,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.update { it.copy(timerCountdownSeconds = s) }
                     delay(1000)
                 }
-                _uiState.update { it.copy(timerCountdownSeconds = null, isCapturing = true, shutterBlinkTrigger = System.currentTimeMillis()) }
+                _uiState.update { it.copy(timerCountdownSeconds = null, isCapturing = true, shutterBlinkTrigger = System.currentTimeMillis(), shutterBlinkExposureNanos = cameraController.expectedCaptureExposureNanos()) }
                 cameraController.takePicture(
                     captureRaw = _uiState.value.captureRaw,
                     format = _uiState.value.captureFormat,
@@ -1584,7 +1584,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         } else {
-            _uiState.update { it.copy(isCapturing = true, shutterBlinkTrigger = System.currentTimeMillis()) }
+            _uiState.update { it.copy(isCapturing = true, shutterBlinkTrigger = System.currentTimeMillis(), shutterBlinkExposureNanos = cameraController.expectedCaptureExposureNanos()) }
             cameraController.takePicture(
                 captureRaw = _uiState.value.captureRaw,
                 format = _uiState.value.captureFormat,
@@ -1594,7 +1594,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun takeBurstShot() {
-        _uiState.update { it.copy(isCapturing = true, shutterBlinkTrigger = System.currentTimeMillis()) }
+        _uiState.update { it.copy(isCapturing = true, shutterBlinkTrigger = System.currentTimeMillis(), shutterBlinkExposureNanos = cameraController.expectedCaptureExposureNanos()) }
         cameraController.takeBurstPicture(
             captureRaw = _uiState.value.captureRaw,
             format = _uiState.value.captureFormat
