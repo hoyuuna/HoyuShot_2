@@ -348,23 +348,10 @@ fun AdvancedSettingsDialog(
                     onToggle = onToggleZeroShutterLag
                 )
 
-                // Dynamic HZM Toggle (Focus-gated buffer)
-                SettingsToggleRow(
-                    title = "DYNAMIC HZM",
-                    subtitle = when {
-                        !uiState.isZeroShutterLagEnabled -> "Requires HOYUSHOT ZERO MISS to be enabled"
-                        uiState.isDynamicZslEnabled -> "Only buffers frames when focus is locked or actively tracking; saves battery & reduces heat"
-                        else -> "Continuously buffers frames regardless of focus state"
-                    },
-                    isActive = uiState.isDynamicZslEnabled,
-                    enabled = uiState.isZeroShutterLagEnabled,
-                    onToggle = onToggleDynamicZsl
-                )
-
-                // HZM buffer FPS (custom)
+                // HZM Buffer FPS (same layout as JPEG COMPRESSION)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val hzmEnabled = uiState.isZeroShutterLagEnabled
-                    var fpsDraft by remember(uiState.zslBufferFps) { mutableStateOf(uiState.zslBufferFps.toFloat()) }
+                    val isRecFps = uiState.zslBufferFps == 18
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -377,22 +364,13 @@ fun AdvancedSettingsDialog(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "${fpsDraft.toInt()} FPS${if (fpsDraft.toInt() == 18) " (REC)" else ""}",
-                            color = if (hzmEnabled && fpsDraft.toInt() == 18) Color(0xFFE11D48) else Color(0xFFA1A1AA),
+                            text = "${uiState.zslBufferFps} FPS ${if (isRecFps) "(REC)" else ""}",
+                            color = if (hzmEnabled && isRecFps) Color(0xFFE11D48) else Color(0xFFA1A1AA),
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace
                         )
                     }
-                    Text(
-                        text = if (hzmEnabled) {
-                            "Frames kept per second for instant capture. Higher = closer to touch instant, more heat & battery. Capped by preview fps"
-                        } else {
-                            "Requires HOYUSHOT ZERO MISS to be enabled"
-                        },
-                        color = Color(0xFF71717A),
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -401,7 +379,7 @@ fun AdvancedSettingsDialog(
                     ) {
                         listOf(10, 15, 18, 24, 30, 60).forEach { fps ->
                             ChipItem(
-                                label = "$fps",
+                                label = if (fps == 18) "18 (REC)" else "$fps",
                                 isSelected = uiState.zslBufferFps == fps,
                                 onClick = {
                                     if (hzmEnabled) {
@@ -412,22 +390,20 @@ fun AdvancedSettingsDialog(
                             )
                         }
                     }
-                    Slider(
-                        value = fpsDraft,
-                        onValueChange = { fpsDraft = it },
-                        onValueChangeFinished = { onZslBufferFpsChanged(fpsDraft.toInt()) },
-                        valueRange = 1f..60f,
-                        steps = 58,
-                        enabled = hzmEnabled,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color(0xFFE11D48),
-                            activeTrackColor = Color(0xFFE11D48),
-                            inactiveTrackColor = Color(0xFF27272A),
-                            activeTickColor = Color.Transparent,
-                            inactiveTickColor = Color.Transparent
-                        )
-                    )
                 }
+
+                // Dynamic HZM Toggle (Focus-gated buffer)
+                SettingsToggleRow(
+                    title = "DYNAMIC HZM",
+                    subtitle = when {
+                        !uiState.isZeroShutterLagEnabled -> "Requires HOYUSHOT ZERO MISS to be enabled"
+                        uiState.isDynamicZslEnabled -> "Only buffers frames when focus is locked or actively tracking; saves battery & reduces heat"
+                        else -> "Continuously buffers frames regardless of focus state"
+                    },
+                    isActive = uiState.isDynamicZslEnabled,
+                    enabled = uiState.isZeroShutterLagEnabled,
+                    onToggle = onToggleDynamicZsl
+                )
 
                 HorizontalDivider(color = Color(0xFF27272A), thickness = 1.dp)
 
