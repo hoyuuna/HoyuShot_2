@@ -187,6 +187,12 @@ class Camera2Controller(
         }
     }
     private var isAnalysisTargetAttached: Boolean = false
+    // Whether the analysis surface is part of the CURRENT session's configured outputs.
+    // Adding a target that isn't configured makes setRepeatingRequest throw -> preview stuck on old request.
+    @Volatile private var isAnalysisSurfaceConfigured: Boolean = false
+    @Volatile private var isSessionRebuildPending: Boolean = false
+    @Volatile private var isFallbackSession: Boolean = false
+    private val applySettingsRunnable = Runnable { applyAllSettingsInternal() }
     private var lastBackdropGeneratedMs: Long = 0L
     var captureFormat: CaptureFormat = CaptureFormat.JPEG
         set(value) {
@@ -335,10 +341,24 @@ class Camera2Controller(
             needClamp
     }
 
+    // Streams that must be present persistently (worth a session rebuild). Blur backdrop and
+    // limit-clamp are opportunistic: they use the analysis stream only if already configured.
+    private fun needsPersistentAnalysisStream(): Boolean {
+        val needPriorityMeter = !isAeLocked &&
+            (currentExposureMode == ExposureMode.SHUTTER_PRIORITY || currentExposureMode == ExposureMode.ISO_PRIORITY)
+        return isHistogramOverlayEnabled || isPeakingOverlayEnabled || isZebraOverlayEnabled || needPriorityMeter
+    }
+
     fun refreshAnalysisStream() {
+        scheduleApplySettings()
+    }
+
+    /** Serializes all preview request mutations on the camera thread and coalesces rapid dial updates. */
+    private fun scheduleApplySettings() {
         val handler = backgroundHandler
         if (handler != null && Looper.myLooper() != handler.looper) {
-            handler.post { applyAllSettingsInternal() }
+            handler.removeCallbacks(applySettingsRunnable)
+            handler.post(applySettingsRunnable)
         } else {
             applyAllSettingsInternal()
         }
@@ -826,8 +846,8 @@ class Camera2Controller(
     }
 
     private fun createCaptureSession() {
-        val device = cameraDevice ?: return
-        val pSurface = previewSurface ?: return
+        val device = cameraDevice ?: run { isSessionRebuildPending = false; return }
+        val pSurface = previewSurface ?: run { isSessionRebuildPending = false; return }
 
         try {
             val includeRawInPrimary = isRawCaptureEnabled && rawImageReader != null
@@ -850,7 +870,8 @@ class Camera2Controller(
                 }
             }
 
-            val attachAnalysis = needsAnalysisStream() && analysisImageReader != null && surfaces.contains(analysisImageReader?.surface)
+            val analysisConfigured = analysisImageReader != null && surfaces.contains(analysisImageReader?.surface)
+            val attachAnalysis = needsAnalysisStream() && analysisConfigured
             val attachZsl = isZslEligible() && zslImageReader != null && surfaces.contains(zslImageReader?.surface)
             previewRequestBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(pSurface)
@@ -868,6 +889,9 @@ class Camera2Controller(
                 override fun onConfigured(session: CameraCaptureSession) {
                     captureSession = session
                     isRawStreamConfigured = includeRawInPrimary
+                    isAnalysisSurfaceConfigured = analysisConfigured
+                    isFallbackSession = false
+                    isSessionRebuildPending = false
                     applyAllSettingsInternal()
                 }
 
@@ -884,9 +908,13 @@ class Camera2Controller(
                             override fun onConfigured(fbSession: CameraCaptureSession) {
                                 captureSession = fbSession
                                 isRawStreamConfigured = false
+                                isAnalysisSurfaceConfigured = false
+                                isFallbackSession = true
+                                isSessionRebuildPending = false
                                 applyAllSettingsInternal()
                             }
                             override fun onConfigureFailed(s: CameraCaptureSession) {
+                                isSessionRebuildPending = false
                                 onError("Failed to configure minimal CameraCaptureSession")
                             }
                         }, backgroundHandler)
@@ -897,6 +925,7 @@ class Camera2Controller(
             }, backgroundHandler)
         } catch (e: Exception) {
             Log.e(TAG, "Error creating capture session", e)
+            isSessionRebuildPending = false
             onError("CaptureSession creation failed: ${e.message}")
         }
     }
@@ -1068,6 +1097,7 @@ class Camera2Controller(
                             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
                         }
                     }
+                    applyManualFrameDuration(builder, builder.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE))
                     try {
                         session.setRepeatingRequest(builder.build(), captureCallback, backgroundHandler)
                     } catch (e: Exception) {
@@ -1129,6 +1159,7 @@ class Camera2Controller(
                     aeMeteringSettleUntilMs = System.currentTimeMillis() + 140L
                     builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, currentClampedShutter)
                     builder.set(CaptureRequest.SENSOR_SENSITIVITY, currentClampedIso)
+                    applyManualFrameDuration(builder, builder.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE))
                     try {
                         session.setRepeatingRequest(builder.build(), captureCallback, backgroundHandler)
                     } catch (e: Exception) {
@@ -1159,6 +1190,7 @@ class Camera2Controller(
                     aeMeteringSettleUntilMs = System.currentTimeMillis() + 140L
                     builder.set(CaptureRequest.SENSOR_SENSITIVITY, currentClampedIso)
                     builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, currentClampedShutter)
+                    applyManualFrameDuration(builder, builder.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE))
                     try {
                         session.setRepeatingRequest(builder.build(), captureCallback, backgroundHandler)
                     } catch (e: Exception) {
@@ -1323,12 +1355,12 @@ class Camera2Controller(
 
     fun setAeLock(locked: Boolean) {
         this.isAeLocked = locked
-        applyAllSettingsInternal()
+        scheduleApplySettings()
     }
 
     fun setAfLock(locked: Boolean) {
         this.isAfLocked = locked
-        applyAllSettingsInternal()
+        scheduleApplySettings()
     }
 
     fun updateManualSettings(
@@ -1372,7 +1404,7 @@ class Camera2Controller(
             clampReleaseCooldownUntilMs = 0L
         }
 
-        applyAllSettingsInternal()
+        scheduleApplySettings()
     }
 
     private fun applyAllSettingsInternal() {
@@ -1612,13 +1644,27 @@ class Camera2Controller(
                 isExposureClamped -> currentClampedShutter
                 else -> 0L
             }
-            selectPreviewFpsRange(chars, activePreviewShutter)?.let { fpsRange ->
+            val previewFpsRange = selectPreviewFpsRange(chars, activePreviewShutter)
+            previewFpsRange?.let { fpsRange ->
                 builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+            }
+            // With AE OFF the HAL ignores TARGET_FPS_RANGE and uses SENSOR_FRAME_DURATION instead.
+            // Leaving it at the template default can stall the viewfinder on some HALs.
+            if (builder.get(CaptureRequest.CONTROL_AE_MODE) == CaptureRequest.CONTROL_AE_MODE_OFF) {
+                applyManualFrameDuration(builder, previewFpsRange)
             }
 
             // 9. Dynamically attach/detach CPU analysis stream only when Histogram / Peaking / Zebra / Blur / Clamp needs it
             val analysisSurface = analysisImageReader?.surface
-            val shouldAttachAnalysis = analysisSurface != null && needsAnalysisStream()
+            if (analysisSurface != null && !isAnalysisSurfaceConfigured && needsPersistentAnalysisStream() &&
+                !isFallbackSession && !isSessionRebuildPending
+            ) {
+                // Analysis surface isn't part of the session (excluded by the stream concurrency guard):
+                // rebuild the session so it gets included instead of submitting an invalid request.
+                isSessionRebuildPending = true
+                backgroundHandler?.post { createCaptureSession() } ?: run { isSessionRebuildPending = false }
+            }
+            val shouldAttachAnalysis = analysisSurface != null && isAnalysisSurfaceConfigured && needsAnalysisStream()
             if (shouldAttachAnalysis && !isAnalysisTargetAttached) {
                 builder.addTarget(analysisSurface!!)
                 isAnalysisTargetAttached = true
@@ -1659,6 +1705,14 @@ class Camera2Controller(
         } catch (e: Exception) {
             Log.e(TAG, "Failed to apply camera settings", e)
         }
+    }
+
+    private fun applyManualFrameDuration(builder: CaptureRequest.Builder, fpsRange: android.util.Range<Int>?) {
+        val exposure = builder.get(CaptureRequest.SENSOR_EXPOSURE_TIME) ?: return
+        val targetFps = (fpsRange?.upper ?: 30).coerceAtLeast(1)
+        val minPreviewFrame = 1_000_000_000L / targetFps
+        // HAL clamps up to the streams' minimum frame duration on its own.
+        builder.set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(exposure, minPreviewFrame))
     }
 
     private fun selectPreviewFpsRange(chars: CameraCharacteristics, forcedShutterNanos: Long): android.util.Range<Int>? {
@@ -1912,6 +1966,9 @@ class Camera2Controller(
                 captureBuilder.set(CaptureRequest.CONTROL_AE_MODE, preview.get(CaptureRequest.CONTROL_AE_MODE))
                 captureBuilder.set(CaptureRequest.SENSOR_SENSITIVITY, preview.get(CaptureRequest.SENSOR_SENSITIVITY))
                 captureBuilder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, preview.get(CaptureRequest.SENSOR_EXPOSURE_TIME))
+                preview.get(CaptureRequest.SENSOR_FRAME_DURATION)?.let {
+                    captureBuilder.set(CaptureRequest.SENSOR_FRAME_DURATION, it)
+                }
                 captureBuilder.set(CaptureRequest.CONTROL_AF_MODE, preview.get(CaptureRequest.CONTROL_AF_MODE))
                 captureBuilder.set(CaptureRequest.LENS_FOCUS_DISTANCE, preview.get(CaptureRequest.LENS_FOCUS_DISTANCE))
                 captureBuilder.set(CaptureRequest.CONTROL_AWB_MODE, preview.get(CaptureRequest.CONTROL_AWB_MODE))
