@@ -798,6 +798,7 @@ fun CameraScreen(
             onToggleHqViewport = { viewModel.toggleHqViewport() },
             onToggleZeroShutterLag = { viewModel.toggleZeroShutterLag() },
             onToggleDynamicZsl = { viewModel.toggleDynamicZsl() },
+            onZslBufferFpsChanged = { viewModel.setZslBufferFps(it) },
             pluginManager = viewModel.pluginManager,
             onDismiss = {
                 isAdvancedSettingsVisible = false

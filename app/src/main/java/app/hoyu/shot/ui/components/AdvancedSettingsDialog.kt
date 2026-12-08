@@ -60,6 +60,7 @@ fun AdvancedSettingsDialog(
     onToggleHqViewport: () -> Unit = {},
     onToggleZeroShutterLag: () -> Unit = {},
     onToggleDynamicZsl: () -> Unit = {},
+    onZslBufferFpsChanged: (Int) -> Unit = {},
     pluginManager: app.hoyu.shot.plugin.PluginManager? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -359,6 +360,74 @@ fun AdvancedSettingsDialog(
                     enabled = uiState.isZeroShutterLagEnabled,
                     onToggle = onToggleDynamicZsl
                 )
+
+                // HZM buffer FPS (custom)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val hzmEnabled = uiState.isZeroShutterLagEnabled
+                    var fpsDraft by remember(uiState.zslBufferFps) { mutableStateOf(uiState.zslBufferFps.toFloat()) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "HZM BUFFER FPS",
+                            color = if (hzmEnabled) Color(0xFFFAFAFA) else Color(0xFF52525B),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "${fpsDraft.toInt()} FPS${if (fpsDraft.toInt() == 18) " (REC)" else ""}",
+                            color = if (hzmEnabled && fpsDraft.toInt() == 18) Color(0xFFE11D48) else Color(0xFFA1A1AA),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Text(
+                        text = if (hzmEnabled) {
+                            "Frames kept per second for instant capture. Higher = closer to touch instant, more heat & battery. Capped by preview fps"
+                        } else {
+                            "Requires HOYUSHOT ZERO MISS to be enabled"
+                        },
+                        color = Color(0xFF71717A),
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(10, 15, 18, 24, 30, 60).forEach { fps ->
+                            ChipItem(
+                                label = "$fps",
+                                isSelected = uiState.zslBufferFps == fps,
+                                onClick = {
+                                    if (hzmEnabled) {
+                                        view.triggerUiHaptic(uiHapticsEnabled)
+                                        onZslBufferFpsChanged(fps)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    Slider(
+                        value = fpsDraft,
+                        onValueChange = { fpsDraft = it },
+                        onValueChangeFinished = { onZslBufferFpsChanged(fpsDraft.toInt()) },
+                        valueRange = 1f..60f,
+                        steps = 58,
+                        enabled = hzmEnabled,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFFE11D48),
+                            activeTrackColor = Color(0xFFE11D48),
+                            inactiveTrackColor = Color(0xFF27272A),
+                            activeTickColor = Color.Transparent,
+                            inactiveTickColor = Color.Transparent
+                        )
+                    )
+                }
 
                 HorizontalDivider(color = Color(0xFF27272A), thickness = 1.dp)
 

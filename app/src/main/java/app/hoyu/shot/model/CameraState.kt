@@ -157,6 +157,7 @@ data class CameraUiState(
     val isHqViewportEnabled: Boolean = true,
     val isZeroShutterLagEnabled: Boolean = false,
     val isDynamicZslEnabled: Boolean = true,
+    val zslBufferFps: Int = 18,
 
     // Real-time sensor states
     val histogram: HistogramData = HistogramData(),

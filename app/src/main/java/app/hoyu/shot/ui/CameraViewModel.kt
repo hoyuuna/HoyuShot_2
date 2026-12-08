@@ -286,6 +286,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.isHqViewportEnabled = settingsRepo.isHqViewportEnabled
         cameraController.isZeroShutterLagEnabled = settingsRepo.isZeroShutterLagEnabled
         cameraController.isDynamicZslEnabled = settingsRepo.isDynamicZslEnabled
+        cameraController.zslBufferFps = settingsRepo.zslBufferFps
 
         _uiState.update {
             it.copy(
@@ -339,6 +340,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 isHqViewportEnabled = settingsRepo.isHqViewportEnabled,
                 isZeroShutterLagEnabled = settingsRepo.isZeroShutterLagEnabled,
                 isDynamicZslEnabled = settingsRepo.isDynamicZslEnabled,
+            zslBufferFps = settingsRepo.zslBufferFps,
                 customPresets = initCustomPresets,
                 activeCustomPresetId = initActiveCustomId,
                 colorProfile = initColorProfile,
@@ -1200,6 +1202,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isDynamicZslEnabled = next) }
         settingsRepo.isDynamicZslEnabled = next
         cameraController.isDynamicZslEnabled = next
+    }
+
+    fun setZslBufferFps(fps: Int) {
+        val clamped = fps.coerceIn(1, 60)
+        if (clamped == _uiState.value.zslBufferFps) return
+        _uiState.update { it.copy(zslBufferFps = clamped) }
+        settingsRepo.zslBufferFps = clamped
+        cameraController.zslBufferFps = clamped
     }
 
     fun toggleCameraFacing() {

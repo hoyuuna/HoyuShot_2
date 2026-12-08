@@ -123,6 +123,9 @@ class Camera2Controller(
             }
         }
     @Volatile var isDynamicZslEnabled: Boolean = true
+    /** HZM rolling buffer rate (frames kept per second). Real rate is capped by the preview stream fps. */
+    @Volatile var zslBufferFps: Int = 18
+        set(value) { field = value.coerceIn(1, 60) }
     @Volatile private var isAfFocusedOrActive: Boolean = false
     @Volatile private var lastAfFocusAcquiredTimeMs: Long = 0L
     @Volatile var colorProfile: ColorProfile = ColorProfile.NATURAL
@@ -646,9 +649,10 @@ class Camera2Controller(
                             return@setOnImageAvailableListener
                         }
                         val nowNanos = SystemClock.elapsedRealtimeNanos()
-                        // Throttle to ~18fps (>= 52ms apart): drastically reduces sensor/ISP heating and battery drain
-                        // while maintaining sub-30ms capture lag matching finger touch instant.
-                        if (nowNanos - lastRollingFrameCaptureTimeNanos >= 52_000_000L) {
+                        // Throttle to the user-selected HZM fps: lower = less heat/battery, higher = finer capture timing.
+                        // Small slack so e.g. 30fps doesn't drop every other frame due to timestamp jitter.
+                        val minIntervalNanos = (1_000_000_000L / zslBufferFps.coerceIn(1, 60)) * 9 / 10
+                        if (nowNanos - lastRollingFrameCaptureTimeNanos >= minIntervalNanos) {
                             lastRollingFrameCaptureTimeNanos = nowNanos
                             val rFrame = ZslRollingFrame(
                                 sensorTimestampNanos = image.timestamp,

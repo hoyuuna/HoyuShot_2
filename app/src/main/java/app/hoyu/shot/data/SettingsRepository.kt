@@ -182,6 +182,10 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean("adv_dynamic_zsl_enabled", true)
         set(value) = prefs.edit().putBoolean("adv_dynamic_zsl_enabled", value).apply()
 
+    var zslBufferFps: Int
+        get() = prefs.getInt("adv_zsl_buffer_fps", 18)
+        set(value) = prefs.edit().putInt("adv_zsl_buffer_fps", value).apply()
+
     var isUiBlurEnabled: Boolean
         get() = prefs.getBoolean("adv_ui_blur", true)
         set(value) = prefs.edit().putBoolean("adv_ui_blur", value).apply()
