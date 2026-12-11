@@ -296,6 +296,12 @@ class Camera2Controller(
     private var prevLockedShutterForS: Long = 0L
     private var prevLockedIsoForI: Int = 0
     @Volatile private var aeMeteringSettleUntilMs = 0L
+    // Real (ISO, shutter) of recent preview frames keyed by SENSOR_TIMESTAMP (== Image.timestamp).
+    // The pipeline lags requests by several frames, so software metering must use the analyzed frame's own exposure.
+    private val frameExposureLog = object : LinkedHashMap<Long, Pair<Int, Long>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Pair<Int, Long>>?) = size > 32
+    }
+    @Volatile private var previewExposureChangedMs = 0L
     @Volatile private var lastMeteringAdjustMs = 0L
     private var clampReleaseCooldownUntilMs = 0L
     private var forceHardwareAeOnce = false
@@ -733,8 +739,9 @@ class Camera2Controller(
                                 }
                                 if (meterTick) {
                                     lastMeteringAdjustMs = nowMs
+                                    val frameTs = image.timestamp
                                     backgroundHandler?.post {
-                                        adjustClosedLoopExposure(hist)
+                                        adjustClosedLoopExposure(hist, frameTs)
                                     }
                                 }
                             }
@@ -955,6 +962,9 @@ class Camera2Controller(
             val shutter = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 10_000_000L
             lastMeasuredIso = iso
             lastMeasuredShutter = shutter
+            result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { ts ->
+                synchronized(frameExposureLog) { frameExposureLog[ts] = iso to shutter }
+            }
             // While the viewfinder is simulated, show the user the exposure the photo will really get
             if (isPreviewExposureSimulated) {
                 onFrameMetadata(realCaptureIso, realCaptureShutter)
@@ -1050,11 +1060,31 @@ class Camera2Controller(
         return 1.0 + (linearRatio - 1.0) * damping
     }
 
-    private fun adjustClosedLoopExposure(hist: HistogramData) {
+    private fun adjustClosedLoopExposure(hist: HistogramData, frameTs: Long, retried: Boolean = false) {
         if (isAeLocked) return
         val builder = previewRequestBuilder ?: return
         val session = captureSession ?: return
         val chars = currentCharacteristics ?: return
+
+        // Exposure the analyzed frame really had (priority modes only)
+        var frameExposure = 0.0
+        if (currentExposureMode == ExposureMode.SHUTTER_PRIORITY || currentExposureMode == ExposureMode.ISO_PRIORITY) {
+            val frame = synchronized(frameExposureLog) { frameExposureLog[frameTs] }
+            if (frame == null) {
+                // Capture result may land just after the image; try once more
+                if (!retried) backgroundHandler?.postDelayed({ adjustClosedLoopExposure(hist, frameTs, true) }, 40L)
+                return
+            }
+            frameExposure = frame.first.toDouble() * frame.second.toDouble()
+            val requested = previewIsoApplied.toDouble() * previewShutterApplied.toDouble()
+            // Frame still exposed with an older request -> skip it (bounded, in case the HAL quantizes values)
+            if (Math.abs(frameExposure / requested - 1.0) > 0.12 &&
+                System.currentTimeMillis() - previewExposureChangedMs < 600L
+            ) return
+        }
+        // Simulated preview is capped below the real exposure: a dark frame says nothing about the real photo
+        val previewCapped = realCaptureIso.toDouble() * realCaptureShutter.toDouble() >
+            previewIsoApplied.toDouble() * previewShutterApplied.toDouble() * 1.03
 
         when (currentExposureMode) {
             ExposureMode.SHUTTER_PRIORITY -> {
@@ -1063,18 +1093,14 @@ class Camera2Controller(
                 val maxShutter = shutterRange?.upper ?: 1_000_000_000L
                 val validShutter = currentShutterNanos.coerceIn(minShutter, maxShutter)
 
-                // Strictly wait until the sensor confirms the preview shutter has taken effect
-                val expectedPreviewShutter = previewShutterApplied
-                val shutterTolerance = (expectedPreviewShutter / 8L).coerceAtLeast(100_000L)
-                if (Math.abs(lastMeasuredShutter - expectedPreviewShutter) > shutterTolerance) return
-
                 val stepRatio = computeExposureStepRatio(hist, chars) ?: return
+                if (previewCapped && stepRatio > 1.0) return
                 val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
                 val minIso = isoRange?.lower ?: 50
                 val maxIso = isoRange?.upper ?: 6400
 
-                // Meter on what the preview frame actually received (may be simulated), then solve for the real ISO
-                val desiredExposure = previewIsoApplied.toDouble() * expectedPreviewShutter.toDouble() * stepRatio
+                // Meter on what the analyzed frame actually received, then solve for the real ISO
+                val desiredExposure = frameExposure * stepRatio
                 val newIso = Math.round(desiredExposure / validShutter.toDouble()).toInt().coerceIn(minIso, maxIso)
                 val isoDeltaThreshold = (currentPriorityIso / 30).coerceAtLeast(1)
                 if (Math.abs(newIso - currentPriorityIso) >= isoDeltaThreshold) {
@@ -1095,18 +1121,14 @@ class Camera2Controller(
                 val maxIso = isoRange?.upper ?: 6400
                 val validIso = currentIso.coerceIn(minIso, maxIso)
 
-                // Strictly wait until the sensor confirms the preview ISO has taken effect
-                val expectedPreviewIso = previewIsoApplied
-                val isoTolerance = (expectedPreviewIso / 8).coerceAtLeast(8)
-                if (Math.abs(lastMeasuredIso - expectedPreviewIso) > isoTolerance) return
-
                 val stepRatio = computeExposureStepRatio(hist, chars) ?: return
+                if (previewCapped && stepRatio > 1.0) return
                 val shutterRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
                 val minShutter = shutterRange?.lower ?: 100_000L
                 val maxShutter = shutterRange?.upper ?: 1_000_000_000L
 
                 val prevShutter = currentPriorityShutter
-                val desiredExposure = expectedPreviewIso.toDouble() * previewShutterApplied.toDouble() * stepRatio
+                val desiredExposure = frameExposure * stepRatio
                 val newShutter = (desiredExposure / validIso.toDouble()).toLong().coerceIn(minShutter, maxShutter)
                 val shutterDeltaThreshold = (prevShutter / 30L).coerceAtLeast(5_000L)
                 if (Math.abs(newShutter - prevShutter) >= shutterDeltaThreshold) {
@@ -1746,6 +1768,9 @@ class Camera2Controller(
             // Same total exposure (ISO x time); if ISO tops out the preview is just darker than the photo
             previewIso = Math.round(realIso.toDouble() * realShutter.toDouble() / previewShutter.toDouble())
                 .coerceIn(realIso.toLong(), maxIso.toLong()).toInt()
+        }
+        if (previewIso != previewIsoApplied || previewShutter != previewShutterApplied) {
+            previewExposureChangedMs = System.currentTimeMillis()
         }
         previewIsoApplied = previewIso
         previewShutterApplied = previewShutter
