@@ -51,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.exifinterface.media.ExifInterface
 import app.hoyu.shot.model.CapturedPhotoInfo
 import kotlinx.coroutines.*
+import kotlin.math.abs
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -91,6 +93,12 @@ fun GalleryViewer(
     )
 
     var isUiChromeVisible by remember { mutableStateOf(true) }
+    val dismissDragY = remember { Animatable(0f) }
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissThresholdPx = remember(density) { with(density) { 110.dp.toPx() } }
+    val fadeDistancePx = remember(density) { with(density) { 260.dp.toPx() } }
+    val flingVelocityPx = remember(density) { with(density) { 12.dp.toPx() } }
 
     // Detect swipe past newest photo into phantom page and smoothly exit
     LaunchedEffect(pagerState.currentPage, isVisible) {
@@ -103,6 +111,7 @@ fun GalleryViewer(
     LaunchedEffect(isVisible) {
         if (isVisible && orderedPhotos.isNotEmpty()) {
             isUiChromeVisible = true
+            dismissDragY.snapTo(0f)
             pagerState.scrollToPage(orderedPhotos.size - 1)
         }
     }
@@ -118,12 +127,15 @@ fun GalleryViewer(
     val currentPhoto = orderedPhotos.getOrNull(currentPhotoIndex) ?: orderedPhotos.last()
     val shape = RoundedCornerShape(2.dp)
 
+    val dragProgress = (dismissDragY.value / fadeDistancePx).coerceIn(0f, 1f)
+    val bgAlpha = (1f - dragProgress * 0.72f).coerceIn(0.25f, 1f)
+
     // Dynamic rotation: In landscape (90 or 270), swap dimensions so the entire viewer layout
     // (top bar, bottom bar, photo) is oriented naturally to the user's holding direction!
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF000000))
+            .background(Color(0xFF000000).copy(alpha = bgAlpha))
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -148,13 +160,41 @@ fun GalleryViewer(
             HorizontalPager(
                 state = pagerState,
                 key = { page -> if (page < orderedPhotos.size) orderedPhotos[page].uriString else "phantom_exit" },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = dismissDragY.value
+                        val scale = 1f - dragProgress * 0.12f
+                        scaleX = scale
+                        scaleY = scale
+                    }
             ) { page ->
                 if (page < orderedPhotos.size) {
                     val photo = orderedPhotos[page]
                     ZoomablePhotoItem(
                         photo = photo,
-                        onToggleChrome = { isUiChromeVisible = !isUiChromeVisible }
+                        onToggleChrome = { isUiChromeVisible = !isUiChromeVisible },
+                        onDismissDragDelta = { dy ->
+                            coroutineScope.launch {
+                                dismissDragY.snapTo((dismissDragY.value + dy).coerceAtLeast(0f))
+                            }
+                        },
+                        onDismissDragEnd = { lastDy ->
+                            val shouldDismiss = dismissDragY.value >= dismissThresholdPx ||
+                                (lastDy >= flingVelocityPx && dismissDragY.value >= dismissThresholdPx * 0.35f)
+                            if (shouldDismiss) {
+                                onDismiss()
+                            } else {
+                                coroutineScope.launch {
+                                    dismissDragY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                }
+                            }
+                        },
+                        onDismissDragCancel = {
+                            coroutineScope.launch {
+                                dismissDragY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                            }
+                        }
                     )
                 } else {
                     // Phantom transparent exit page: reveals camera underneath
@@ -164,7 +204,7 @@ fun GalleryViewer(
 
             // Top ProShot-style EXIF Bar: ALWAYS at the TOP of the user's rotated view
             AnimatedVisibility(
-                visible = isUiChromeVisible,
+                visible = isUiChromeVisible && dismissDragY.value <= 1f,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter)
@@ -238,7 +278,7 @@ fun GalleryViewer(
 
             // Bottom ProShot-style Action Bar: ALWAYS at the BOTTOM of the user's rotated view
             AnimatedVisibility(
-                visible = isUiChromeVisible,
+                visible = isUiChromeVisible && dismissDragY.value <= 1f,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -332,7 +372,10 @@ private fun ExifSpecItem(text: String) {
 @Composable
 private fun ZoomablePhotoItem(
     photo: CapturedPhotoInfo,
-    onToggleChrome: () -> Unit
+    onToggleChrome: () -> Unit,
+    onDismissDragDelta: (Float) -> Unit,
+    onDismissDragEnd: (Float) -> Unit,
+    onDismissDragCancel: () -> Unit
 ) {
     val context = LocalContext.current
     var bitmap by remember(photo.uriString) { mutableStateOf<Bitmap?>(null) }
@@ -430,6 +473,12 @@ private fun ZoomablePhotoItem(
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var isPinching = false
+                    var isVerticalDismissing = false
+                    var isHorizontalPaging = false
+                    var dragAccumX = 0f
+                    var dragAccumY = 0f
+                    var lastDragDy = 0f
+                    val touchSlop = viewConfiguration.touchSlop
                     do {
                         val event = awaitPointerEvent()
                         val pressedPointers = event.changes.filter { it.pressed }
@@ -437,6 +486,10 @@ private fun ZoomablePhotoItem(
 
                         if (pressedPointers.size >= 2) {
                             isPinching = true
+                            if (isVerticalDismissing) {
+                                isVerticalDismissing = false
+                                onDismissDragCancel()
+                            }
                         }
 
                         if (isPinching || isZoomed) {
@@ -463,8 +516,44 @@ private fun ZoomablePhotoItem(
                                     }
                                 }
                             }
+                        } else if (pressedPointers.size == 1 && !isHorizontalPaging) {
+                            val panChange = event.calculatePan()
+                            if (!isVerticalDismissing) {
+                                if (event.changes.any { it.isConsumed }) {
+                                    isHorizontalPaging = true
+                                } else {
+                                    dragAccumX += panChange.x
+                                    dragAccumY += panChange.y
+                                    val absX = abs(dragAccumX)
+                                    val absY = abs(dragAccumY)
+                                    if (absX > touchSlop && absX >= absY) {
+                                        isHorizontalPaging = true
+                                    } else if (dragAccumY > touchSlop && absY > absX * 1.2f) {
+                                        isVerticalDismissing = true
+                                        lastDragDy = panChange.y
+                                        onDismissDragDelta(dragAccumY)
+                                        event.changes.forEach {
+                                            if (it.positionChanged()) {
+                                                it.consume()
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                lastDragDy = panChange.y
+                                onDismissDragDelta(panChange.y)
+                                event.changes.forEach {
+                                    if (it.positionChanged()) {
+                                        it.consume()
+                                    }
+                                }
+                            }
                         }
                     } while (event.changes.any { it.pressed })
+
+                    if (isVerticalDismissing) {
+                        onDismissDragEnd(lastDragDy)
+                    }
 
                     if (scaleAnim.value <= 1.05f && (scaleAnim.value != 1f || offsetXAnim.value != 0f || offsetYAnim.value != 0f)) {
                         coroutineScope.launch {
