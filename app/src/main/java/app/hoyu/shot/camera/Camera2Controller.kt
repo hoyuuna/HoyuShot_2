@@ -299,6 +299,8 @@ class Camera2Controller(
     private var prevLockedShutterForS: Long = 0L
     private var prevLockedIsoForI: Int = 0
     @Volatile private var aeMeteringSettleUntilMs = 0L
+    @Volatile private var lastPriorityStepDir = 0
+    @Volatile private var priorityStepGain = 1.0
     // Real (ISO, shutter) of recent preview frames keyed by SENSOR_TIMESTAMP (== Image.timestamp).
     private val frameExposureLog = object : LinkedHashMap<Long, Pair<Int, Long>>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Pair<Int, Long>>?) = size > 32
@@ -1086,7 +1088,7 @@ class Camera2Controller(
         val linearRatio = Math.pow(targetLuma / effectiveLuma.coerceAtLeast(6.0), 2.2).coerceIn(0.32, 3.0)
         // fastConverge: caller meters against the frame's real exposure, so stale frames can't cause overshoot
         val damping = when {
-            fastConverge -> 0.85
+            fastConverge -> 0.48
             linearRatio > 1.8 || linearRatio < 0.55 -> 0.72
             else -> 0.58
         }
@@ -1128,11 +1130,21 @@ class Camera2Controller(
                 val minIso = isoRange?.lower ?: 50
                 val maxIso = isoRange?.upper ?: 6400
 
-                val desiredExposure = frameExposure * stepRatio
+                val stepDir = if (stepRatio > 1.0) 1 else -1
+                if (lastPriorityStepDir != 0 && stepDir != lastPriorityStepDir) {
+                    priorityStepGain = (priorityStepGain * 0.5).coerceAtLeast(0.15)
+                } else {
+                    priorityStepGain = (priorityStepGain * 1.15).coerceAtMost(1.0)
+                }
+                lastPriorityStepDir = stepDir
+                val dampedStepRatio = 1.0 + (stepRatio - 1.0) * priorityStepGain
+
+                val desiredExposure = frameExposure * dampedStepRatio
                 val newIso = Math.round(desiredExposure / validShutter.toDouble()).toInt().coerceIn(minIso, maxIso)
                 val isoDeltaThreshold = (currentPriorityIso / 30).coerceAtLeast(1)
                 if (Math.abs(newIso - currentPriorityIso) >= isoDeltaThreshold) {
                     currentPriorityIso = newIso
+                    aeMeteringSettleUntilMs = System.currentTimeMillis() + 140L
                     builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
                     applySimulatedPreviewExposure(builder, chars, currentPriorityIso, validShutter)
                     try {
@@ -1154,12 +1166,22 @@ class Camera2Controller(
                 val minShutter = shutterRange?.lower ?: 100_000L
                 val maxShutter = shutterRange?.upper ?: 1_000_000_000L
 
+                val stepDir = if (stepRatio > 1.0) 1 else -1
+                if (lastPriorityStepDir != 0 && stepDir != lastPriorityStepDir) {
+                    priorityStepGain = (priorityStepGain * 0.5).coerceAtLeast(0.15)
+                } else {
+                    priorityStepGain = (priorityStepGain * 1.15).coerceAtMost(1.0)
+                }
+                lastPriorityStepDir = stepDir
+                val dampedStepRatio = 1.0 + (stepRatio - 1.0) * priorityStepGain
+
                 val prevShutter = currentPriorityShutter
-                val desiredExposure = frameExposure * stepRatio
+                val desiredExposure = frameExposure * dampedStepRatio
                 val newShutter = (desiredExposure / validIso.toDouble()).toLong().coerceIn(minShutter, maxShutter)
                 val shutterDeltaThreshold = (prevShutter / 30L).coerceAtLeast(5_000L)
                 if (Math.abs(newShutter - prevShutter) >= shutterDeltaThreshold) {
                     currentPriorityShutter = newShutter
+                    aeMeteringSettleUntilMs = System.currentTimeMillis() + 140L
                     builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
                     applySimulatedPreviewExposure(builder, chars, validIso, currentPriorityShutter)
                     try {
