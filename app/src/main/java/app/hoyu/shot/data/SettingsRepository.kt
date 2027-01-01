@@ -74,6 +74,10 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean("saved_is_manual_focus", false)
         set(value) = prefs.edit().putBoolean("saved_is_manual_focus", value).apply()
 
+    var savedIsCenterFocusLocked: Boolean
+        get() = prefs.getBoolean("saved_is_center_focus_locked", false)
+        set(value) = prefs.edit().putBoolean("saved_is_center_focus_locked", value).apply()
+
     var savedEvIndex: Int
         get() = prefs.getInt("saved_ev_index", 0)
         set(value) = prefs.edit().putInt("saved_ev_index", value).apply()

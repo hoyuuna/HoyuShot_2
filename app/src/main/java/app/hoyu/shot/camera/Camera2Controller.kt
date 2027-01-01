@@ -1427,9 +1427,9 @@ class Camera2Controller(
 
     fun setCenterFocusLocked(locked: Boolean, onFocusResult: (Boolean) -> Unit = {}) {
         this.isCenterFocusLocked = locked
-        this.isAfLocked = locked
         if (locked) {
-            triggerTapToFocus(0.5f, 0.5f, onFocusResult)
+            this.isAfLocked = false
+            scheduleApplySettings()
         } else {
             resetAutoFocus()
         }
@@ -1673,7 +1673,7 @@ class Camera2Controller(
                     )
                     currentAfMeteringRect = centerRect
                     builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(centerRect))
-                    builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 } else if (isAfLocked) {
                     builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
                 } else {

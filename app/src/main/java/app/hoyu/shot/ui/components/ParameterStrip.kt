@@ -36,7 +36,7 @@ fun HorizontalParameterStrip(
     val isFocusManual = uiState.isManualFocusEnabled
     val focusText = when {
         isFocusManual -> String.format("%.1fD", uiState.focusDistanceDiopters)
-        uiState.isCenterFocusLocked -> "AF-L"
+        uiState.isCenterFocusLocked -> "C-AF"
         else -> "AF"
     }
 

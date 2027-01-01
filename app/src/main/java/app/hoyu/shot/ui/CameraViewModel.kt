@@ -213,6 +213,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val initIsManualFocus = if (isResume && caps != null && caps.supportsManualFocus) {
             settingsRepo.savedIsManualFocus
         } else false
+        val initIsCenterFocusLocked = if (isResume && !initIsManualFocus) {
+            settingsRepo.savedIsCenterFocusLocked
+        } else false
         val initEv = if (isResume) {
             val saved = settingsRepo.savedEvIndex
             caps?.evCompensationRange?.let { saved.coerceIn(it.lower, it.upper) } ?: saved
@@ -306,6 +309,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 maxIsoLimit = initMaxIso,
                 focusDistanceDiopters = initFocus,
                 isManualFocusEnabled = initIsManualFocus,
+                isCenterFocusLocked = initIsCenterFocusLocked,
                 evCompensationIndex = initEv,
                 kelvinTemperature = initKelvin,
                 captureFormat = initFormat,
@@ -1529,6 +1533,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (_uiState.value.isResumeSettingsEnabled) {
             settingsRepo.savedFocusDiopters = clamped
             settingsRepo.savedIsManualFocus = true
+            settingsRepo.savedIsCenterFocusLocked = false
         }
         applyCurrentSettings()
     }
@@ -1549,6 +1554,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (manual) {
             cameraController.setCenterFocusLocked(false)
+            if (_uiState.value.isResumeSettingsEnabled) settingsRepo.savedIsCenterFocusLocked = false
         }
         if (_uiState.value.isResumeSettingsEnabled) settingsRepo.savedIsManualFocus = manual
         applyCurrentSettings()
@@ -1556,19 +1562,22 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleCenterFocusLock() {
         detachCustomPresetOnUserEdit()
-        val newLocked = !_uiState.value.isCenterFocusLocked
+        val newEnabled = !_uiState.value.isCenterFocusLocked
         _uiState.update {
             it.copy(
-                isCenterFocusLocked = newLocked,
-                isAfLocked = newLocked,
-                isManualFocusEnabled = if (newLocked) false else it.isManualFocusEnabled,
+                isCenterFocusLocked = newEnabled,
+                isAfLocked = false,
+                isManualFocusEnabled = if (newEnabled) false else it.isManualFocusEnabled,
                 tapFocusPoint = null
             )
         }
-        if (newLocked && _uiState.value.isResumeSettingsEnabled) {
-            settingsRepo.savedIsManualFocus = false
+        if (_uiState.value.isResumeSettingsEnabled) {
+            settingsRepo.savedIsCenterFocusLocked = newEnabled
+            if (newEnabled) {
+                settingsRepo.savedIsManualFocus = false
+            }
         }
-        cameraController.setCenterFocusLocked(newLocked)
+        cameraController.setCenterFocusLocked(newEnabled)
     }
 
     fun setEvCompensation(evIndex: Int) {
@@ -1650,6 +1659,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         settingsRepo.savedShutterNanos = s.shutterSpeedNanos
         settingsRepo.savedFocusDiopters = s.focusDistanceDiopters
         settingsRepo.savedIsManualFocus = s.isManualFocusEnabled
+        settingsRepo.savedIsCenterFocusLocked = s.isCenterFocusLocked
         settingsRepo.savedEvIndex = s.evCompensationIndex
         settingsRepo.savedKelvin = s.kelvinTemperature
         settingsRepo.savedCaptureFormat = s.captureFormat.name

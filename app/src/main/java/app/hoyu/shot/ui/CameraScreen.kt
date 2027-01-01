@@ -639,8 +639,8 @@ fun CameraScreen(
                             formatItem = { if (it == 0f) "∞ MACRO" else String.format(java.util.Locale.US, "%.1fD", it) },
                             onAutoSelected = { viewModel.toggleAutoFocus() },
                             isAutoSelected = !uiState.isManualFocusEnabled,
-                            secondaryToggleTitle = "CENTER AF LOCK",
-                            secondaryToggleSubtitle = "Always lock autofocus at frame center",
+                            secondaryToggleTitle = "CENTER AF",
+                            secondaryToggleSubtitle = "Continuously autofocus at frame center",
                             isSecondaryToggleSelected = uiState.isCenterFocusLocked,
                             onSecondaryToggleClick = { viewModel.toggleCenterFocusLock() },
                             onDismiss = { activeParamMenu = null }
