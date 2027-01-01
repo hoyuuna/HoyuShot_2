@@ -51,6 +51,10 @@ fun <T> ParameterGridMenu(
     formatItem: (T) -> String,
     onAutoSelected: () -> Unit,
     isAutoSelected: Boolean,
+    secondaryToggleTitle: String? = null,
+    secondaryToggleSubtitle: String? = null,
+    isSecondaryToggleSelected: Boolean = false,
+    onSecondaryToggleClick: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -197,6 +201,67 @@ fun <T> ParameterGridMenu(
                                 fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace
                             )
+                        }
+                    }
+
+                    if (secondaryToggleTitle != null && onSecondaryToggleClick != null) {
+                        val secBgColor by animateColorAsState(
+                            targetValue = if (isSecondaryToggleSelected) Color(0x33E11D48) else Color(0xFF18181B),
+                            label = "secBg"
+                        )
+                        val secBorderColor by animateColorAsState(
+                            targetValue = if (isSecondaryToggleSelected) Color(0xFFE11D48) else Color(0xFF27272A),
+                            label = "secBorder"
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(secBgColor)
+                                .border(1.dp, secBorderColor, shape)
+                                .clickable {
+                                    view.triggerUiHaptic(uiHapticsEnabled)
+                                    touchReleaseEpoch = System.currentTimeMillis()
+                                    onSecondaryToggleClick()
+                                }
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = secondaryToggleTitle,
+                                    color = if (isSecondaryToggleSelected) Color(0xFFFF4D6D) else Color(0xFFFAFAFA),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                if (secondaryToggleSubtitle != null) {
+                                    Text(
+                                        text = secondaryToggleSubtitle,
+                                        color = Color(0xFF71717A),
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(shape)
+                                    .background(if (isSecondaryToggleSelected) Color(0xFFE11D48) else Color(0xFF27272A))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isSecondaryToggleSelected) "ON" else "OFF",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                         }
                     }
 

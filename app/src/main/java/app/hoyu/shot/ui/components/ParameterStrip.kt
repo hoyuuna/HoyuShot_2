@@ -34,9 +34,11 @@ fun HorizontalParameterStrip(
 
     val isFocusActive = activeParam == DialParameter.FOCUS
     val isFocusManual = uiState.isManualFocusEnabled
-    val focusText = if (isFocusManual) {
-        String.format("%.1fD", uiState.focusDistanceDiopters)
-    } else "AF"
+    val focusText = when {
+        isFocusManual -> String.format("%.1fD", uiState.focusDistanceDiopters)
+        uiState.isCenterFocusLocked -> "AF-L"
+        else -> "AF"
+    }
 
     val isShutterActive = activeParam == DialParameter.SHUTTER
     val isShutterManual = uiState.exposureMode == ExposureMode.SHUTTER_PRIORITY || uiState.exposureMode == ExposureMode.MANUAL

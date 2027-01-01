@@ -87,6 +87,7 @@ data class CameraUiState(
     val tapFocusPoint: TapFocusPoint? = null,
     val isAeLocked: Boolean = false,
     val isAfLocked: Boolean = false,
+    val isCenterFocusLocked: Boolean = false,
 
     // Spot AE Metering (Independent of AF)
     val tapAePoint: Offset? = null,

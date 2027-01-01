@@ -420,12 +420,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        val normX = (offset.x / viewWidth).coerceIn(0f, 1f)
-        val normY = (offset.y / viewHeight).coerceIn(0f, 1f)
+        val isCenterLock = _uiState.value.isCenterFocusLocked
+        val effectiveOffset = if (isCenterLock) Offset(viewWidth / 2f, viewHeight / 2f) else offset
+        val normX = if (isCenterLock) 0.5f else (offset.x / viewWidth).coerceIn(0f, 1f)
+        val normY = if (isCenterLock) 0.5f else (offset.y / viewHeight).coerceIn(0f, 1f)
 
         _uiState.update {
             it.copy(
-                tapFocusPoint = TapFocusPoint(offset, FocusState.FOCUSING, System.currentTimeMillis()),
+                tapFocusPoint = TapFocusPoint(effectiveOffset, FocusState.FOCUSING, System.currentTimeMillis()),
                 isManualFocusEnabled = false
             )
         }
@@ -445,7 +447,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cancelTouchFocus() {
-        _uiState.update { it.copy(tapFocusPoint = null, isAfLocked = false) }
+        _uiState.update { it.copy(tapFocusPoint = null, isAfLocked = false, isCenterFocusLocked = false) }
         cameraController.resetAutoFocus()
     }
 
@@ -1522,7 +1524,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (caps != null && !caps.supportsManualFocus) return
         val maxDiopters = caps?.minFocusDistanceDiopters ?: 10f
         val clamped = diopters.coerceIn(0f, maxDiopters)
-        _uiState.update { it.copy(focusDistanceDiopters = clamped, isManualFocusEnabled = true) }
+        _uiState.update { it.copy(focusDistanceDiopters = clamped, isManualFocusEnabled = true, isCenterFocusLocked = false, isAfLocked = false) }
+        cameraController.setCenterFocusLocked(false)
         if (_uiState.value.isResumeSettingsEnabled) {
             settingsRepo.savedFocusDiopters = clamped
             settingsRepo.savedIsManualFocus = true
@@ -1538,9 +1541,34 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val manual = !_uiState.value.isManualFocusEnabled
-        _uiState.update { it.copy(isManualFocusEnabled = manual) }
+        _uiState.update {
+            it.copy(
+                isManualFocusEnabled = manual,
+                isCenterFocusLocked = if (manual) false else it.isCenterFocusLocked
+            )
+        }
+        if (manual) {
+            cameraController.setCenterFocusLocked(false)
+        }
         if (_uiState.value.isResumeSettingsEnabled) settingsRepo.savedIsManualFocus = manual
         applyCurrentSettings()
+    }
+
+    fun toggleCenterFocusLock() {
+        detachCustomPresetOnUserEdit()
+        val newLocked = !_uiState.value.isCenterFocusLocked
+        _uiState.update {
+            it.copy(
+                isCenterFocusLocked = newLocked,
+                isAfLocked = newLocked,
+                isManualFocusEnabled = if (newLocked) false else it.isManualFocusEnabled,
+                tapFocusPoint = null
+            )
+        }
+        if (newLocked && _uiState.value.isResumeSettingsEnabled) {
+            settingsRepo.savedIsManualFocus = false
+        }
+        cameraController.setCenterFocusLocked(newLocked)
     }
 
     fun setEvCompensation(evIndex: Int) {

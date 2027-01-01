@@ -74,6 +74,7 @@ class Camera2Controller(
     private var isCapturing = false
     private var isAeLocked = false
     private var isAfLocked = false
+    private var isCenterFocusLocked = false
 
     private val locationHelper = LocationHelper(context)
     var isGeotaggingEnabled = false
@@ -1389,6 +1390,7 @@ class Camera2Controller(
         val builder = previewRequestBuilder ?: return
         try {
             isAfLocked = false
+            isCenterFocusLocked = false
             currentAfMeteringRect = null
             builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
@@ -1421,6 +1423,16 @@ class Camera2Controller(
     fun setAfLock(locked: Boolean) {
         this.isAfLocked = locked
         scheduleApplySettings()
+    }
+
+    fun setCenterFocusLocked(locked: Boolean, onFocusResult: (Boolean) -> Unit = {}) {
+        this.isCenterFocusLocked = locked
+        this.isAfLocked = locked
+        if (locked) {
+            triggerTapToFocus(0.5f, 0.5f, onFocusResult)
+        } else {
+            resetAutoFocus()
+        }
     }
 
     fun updateManualSettings(
@@ -1644,7 +1656,25 @@ class Camera2Controller(
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                 builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, validFocus)
             } else {
-                if (isAfLocked) {
+                if (isCenterFocusLocked) {
+                    val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                        ?: Rect(0, 0, 4000, 3000)
+                    val cx = activeArray.width() / 2
+                    val cy = activeArray.height() / 2
+                    val halfBox = (activeArray.width() * 0.08f).toInt()
+                    val centerRect = MeteringRectangle(
+                        Rect(
+                            (cx - halfBox).coerceAtLeast(0),
+                            (cy - halfBox).coerceAtLeast(0),
+                            (cx + halfBox).coerceAtMost(activeArray.width()),
+                            (cy + halfBox).coerceAtMost(activeArray.height())
+                        ),
+                        MeteringRectangle.METERING_WEIGHT_MAX
+                    )
+                    currentAfMeteringRect = centerRect
+                    builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(centerRect))
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                } else if (isAfLocked) {
                     builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
                 } else {
                     builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
